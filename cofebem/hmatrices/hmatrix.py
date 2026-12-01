@@ -72,8 +72,13 @@ class HMatrix:
 
         self.tree = ClusterTree(pts, leaf_size=leaf_size, split=split)
         self.block_tree = BlockClusterTree(
-            self.tree, self.tree, A,
-            eta=eta, tol=tol, lr_approx=lr_approx, symmetric=symmetric,
+            self.tree,
+            self.tree,
+            A,
+            eta=eta,
+            tol=tol,
+            lr_approx=lr_approx,
+            symmetric=symmetric,
         )
         self._lu_cache: Optional[tuple] = None
 
@@ -141,15 +146,19 @@ class HMatrix:
                 "build both from the same ClusterTree."
             )
         if len(self.block_tree.blocks) != len(other.block_tree.blocks):
-            raise ValueError("H-matrices must have the same block structure for addition.")
+            raise ValueError(
+                "H-matrices must have the same block structure for addition."
+            )
         new_blocks = [
             _block_add(bl_a, bl_b, self.tol)
             for bl_a, bl_b in zip(self.block_tree.blocks, other.block_tree.blocks)
         ]
         return HMatrix._from_parts(
-            self.pts, self.tree,
+            self.pts,
+            self.tree,
             self.block_tree._copy_with_blocks(new_blocks),
-            self.tol, self.symmetric,
+            self.tol,
+            self.symmetric,
         )
 
     def __mul__(self, scalar: float) -> "HMatrix":
@@ -158,17 +167,25 @@ class HMatrix:
         for bl in self.block_tree.blocks:
             if bl.kind == "lr":
                 new_blocks.append(
-                    Block(bl.row, bl.col, "lr",
-                          U=bl.U * scalar, V=bl.V.copy(), rank=bl.rank)
+                    Block(
+                        bl.row,
+                        bl.col,
+                        "lr",
+                        U=bl.U * scalar,
+                        V=bl.V.copy(),
+                        rank=bl.rank,
+                    )
                 )
             else:
                 new_blocks.append(
                     Block(bl.row, bl.col, "dense", dense=bl.dense * scalar)
                 )
         return HMatrix._from_parts(
-            self.pts, self.tree,
+            self.pts,
+            self.tree,
             self.block_tree._copy_with_blocks(new_blocks),
-            self.tol, self.symmetric,
+            self.tol,
+            self.symmetric,
         )
 
     def __rmul__(self, scalar: float) -> "HMatrix":
@@ -293,10 +310,17 @@ class HMatrix:
             )
             ax.add_patch(rect)
             if self.symmetric and bl.row is not bl.col:
-                ax.add_patch(mpatches.Rectangle(
-                    (r0, c0), h, w,
-                    facecolor=face, edgecolor="black", linewidth=0.3, alpha=0.4,
-                ))
+                ax.add_patch(
+                    mpatches.Rectangle(
+                        (r0, c0),
+                        h,
+                        w,
+                        facecolor=face,
+                        edgecolor="black",
+                        linewidth=0.3,
+                        alpha=0.4,
+                    )
+                )
 
         handles = [
             mpatches.Patch(facecolor="#1f77b4", edgecolor="black", label="low‑rank"),

@@ -194,7 +194,7 @@ def cg(
     precond: bool = False,
     rtol: float = 1e-6,
     atol: float = 1e-8,
-    max_iter: int = 10_000,
+    max_iter: int = 100000,
 ) -> dict[str, Any]:
 
     if A.comm.getSize() != 1:
@@ -221,12 +221,12 @@ def cg(
 
 
 def test1():
-    N = [20, 40, 60, 80]
+    N = [20, 30, 50, 60]
     cases = [
         ("Cholesky", cholesky, {}),
         ("Cholesky BLR", cholesky, {"compression": True, "blr_tol": 1e-4}),
         ("CG", cg, {"max_iter": 1000}),
-        ("CG + AMG", cg, {"precond": True, "max_iter": 1000}),
+        ("CG + AMG", cg, {"precond": True, "max_iter": 5000}),
     ]
     fig, axes = plt.subplots(2, 2, figsize=(12, 8))
 
@@ -315,17 +315,17 @@ def test1():
 
     handles, labels = axes.flat[0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="upper center", ncol=2, frameon=False)
-    fig.text(
-        0.5,
-        0.02,
-        "* At least one sampled solve did not converge; the time estimate is for incomplete solves.",
-        ha="center",
-        fontsize=9,
-    )
+    # fig.text(
+    #     0.5,
+    #     0.02,
+    #     "* At least one sampled solve did not converge; the time estimate is for incomplete solves.",
+    #     ha="center",
+    #     fontsize=9,
+    # )
     fig.tight_layout(rect=(0, 0.05, 1, 0.94))
     plt.show()
-    Path("results").mkdir(exist_ok=True)
-    fig.savefig("../results/max_prob/solver_time_breakdown.png", dpi=200)
+    Path("results/max_prob").mkdir(exist_ok=True)
+    fig.savefig("results/max_prob/solver_time_breakdown.png", dpi=200)
     plt.close(fig)
 
 
@@ -380,31 +380,41 @@ def _memory_case(n, solver, kwargs, queue):
     queue.put((ndofs, peak_mib, all(reason > 0 for reason in reasons)))
 
 
-def test2():
+def test2(ram_gib=32, memory_fraction=0.8):
     import multiprocessing as mp
 
     if MPI.COMM_WORLD.Get_size() != 1:
         raise ValueError("This benchmark requires one MPI process.")
+    if ram_gib <= 0 or not 0 < memory_fraction <= 1:
+        raise ValueError("Use ram_gib > 0 and 0 < memory_fraction <= 1.")
 
-    N = [10, 20, 30, 40]
+    N = [20, 30, 50, 60]
     cases = [
         ("Cholesky", cholesky, {}),
         ("Cholesky BLR", cholesky, {"compression": True, "blr_tol": 1e-4}),
         ("CG", cg, {"max_iter": 500}),
         ("CG + BoomerAMG", cg, {"precond": True, "max_iter": 5000}),
     ]
+
+    budget_mib = memory_fraction * ram_gib * 1024
     ctx = mp.get_context("spawn")
-    fig, ax = plt.subplots(figsize=(8, 5))
+    fig, ax = plt.subplots(figsize=(10, 7))
+    notes = []
     failed = False
 
     for name, solver, kwargs in cases:
         dofs, peaks, converged = [], [], []
+
         for n in N:
             print(f"Memory: mesh {n} x {n} x {n}, {name}", flush=True)
             queue = ctx.Queue()
-            process = ctx.Process(target=_memory_case, args=(n, solver, kwargs, queue))
+            process = ctx.Process(
+                target=_memory_case,
+                args=(n, solver, kwargs, queue),
+            )
             process.start()
             process.join()
+
             if process.exitcode != 0:
                 raise RuntimeError(f"Memory run failed: {name}, mesh {n} x {n} x {n}")
 
@@ -412,37 +422,96 @@ def test2():
             queue.close()
             queue.join_thread()
             process.close()
+
             dofs.append(ndofs)
             peaks.append(peak_mib)
             converged.append(ok)
             print(f"  peak={peak_mib:.1f} MiB, converged={ok}", flush=True)
 
-        dofs, peaks = np.asarray(dofs), np.asarray(peaks)
+        dofs = np.asarray(dofs, dtype=float)
+        peaks = np.asarray(peaks, dtype=float)
         ok = np.asarray(converged, dtype=bool)
+
         (line,) = ax.plot(dofs, peaks, "-o", label=name)
-        ax.scatter(dofs[~ok], peaks[~ok], marker="x", s=90, color=line.get_color())
+        ax.scatter(
+            dofs[~ok],
+            peaks[~ok],
+            marker="x",
+            s=90,
+            color=line.get_color(),
+        )
         failed = failed or bool(np.any(~ok))
+
+        exponent, log_a = np.polyfit(np.log(dofs), np.log(peaks), 1)
+
+        if exponent <= 0:
+            note = f"{name}: no increasing memory trend; estimate unavailable."
+        else:
+            limit = np.exp((np.log(budget_mib) - log_a) / exponent)
+            nodes_per_axis = int(np.floor(np.cbrt(limit / 3)))
+            max_dofs = 3 * nodes_per_axis**3
+            cells_per_axis = nodes_per_axis - 1
+
+            if cells_per_axis < 1:
+                note = f"{name}: budget too small for a valid cube mesh."
+            else:
+                note = (
+                    f"{name}: ~{max_dofs:,} DOFs = "
+                    f"3 x {nodes_per_axis} x {nodes_per_axis} x {nodes_per_axis}"
+                    f" | cells/axis: {cells_per_axis}"
+                )
+
+            if not np.all(ok):
+                note += " [measured nonconvergence]"
+
+            print(
+                f"  fitted RSS ~ DOFs^{exponent:.2f}; {note}",
+                flush=True,
+            )
+
+        notes.append(note)
 
     if failed:
         ax.plot([], [], "kx", markersize=8, label="Not all 3 solves converged")
+
     ax.set_xlabel("Number of FE DOFs")
     ax.set_ylabel("Peak process RSS [MiB]")
-    ax.set_title("Memory footprint | meshes 10³, 20³, 30³, 40³")
+    ax.set_title("Memory footprint | meshes " + ", ".join(f"{n}³" for n in N))
+    ax.ticklabel_format(axis="x", style="sci", scilimits=(0, 0))
     ax.grid(alpha=0.3)
     ax.legend()
+
+    fig.text(
+        0.10,
+        0.22,
+        f"Estimated RAM capacity: {memory_fraction * ram_gib:.1f} GiB budget "
+        f"({memory_fraction:.0%} of {ram_gib:g} GiB)",
+        fontsize=10,
+        fontweight="bold",
+    )
+    fig.text(
+        0.10,
+        0.065,
+        "\n".join(notes),
+        fontsize=8.5,
+        linespacing=1.6,
+        family="monospace",
+    )
     fig.text(
         0.5,
-        0.02,
-        "Includes mesh, assembly, matrix, and solver; 3 solves per case.",
+        0.015,
+        "Peak RSS includes mesh, assembly, matrix, and solver; 3 solves per case.\n"
+        "Power-law extrapolation from four measurements; convergence and runtime "
+        "at the estimated size are unverified.",
         ha="center",
-        fontsize=9,
+        fontsize=8,
     )
-    fig.tight_layout(rect=(0, 0.05, 1, 1))
-    plt.show()
+    fig.tight_layout(rect=(0, 0.27, 1, 1))
 
-    # Path("results").mkdir(exist_ok=True)
-    # fig.savefig("results/solver_memory.png", dpi=200)
-    # plt.close(fig)
+    Path("results/max_prob").mkdir(parents=True, exist_ok=True)
+    fig.savefig("results/max_prob/solver_memory.png", dpi=200)
+    plt.show()
+    plt.close(fig)
 
 
 def test3():
@@ -452,7 +521,7 @@ def test3():
     mesh = create_box(
         MPI.COMM_WORLD,
         [np.zeros(3), np.ones(3)],
-        [40, 40, 40],
+        [60, 60, 60],
         cell_type=CellType.tetrahedron,
     )
     problem, mt, _, _, _ = problem_setup(
@@ -484,13 +553,13 @@ def test3():
         ("Cholesky", cholesky, {}),
         ("Cholesky BLR", cholesky, {"compression": True, "blr_tol": 1e-4}),
         ("CG", cg, {"max_iter": 500}),
-        ("CG + BoomerAMG", cg, {"precond": True, "max_iter": 5000}),
+        ("CG + BoomerAMG", cg, {"precond": True, "max_iter": 100000}),
     ]
     x = A.createVecRight()
     results = {}
 
     for name, setup, kwargs in cases:
-        print(f"Speedup: mesh 40 x 40 x 40, {name}", flush=True)
+        print(f"Speedup: mesh 60 x 60 x 60, {name}", flush=True)
         ksp, setup_s = setup(A, rhs_list, **kwargs)
         solves_s, reasons = [], []
         for rhs in rhs_list:
@@ -538,7 +607,7 @@ def test3():
     ax.set_xlim(1, nc)
     ax.set_xlabel("Number of contact RHSs")
     ax.set_ylabel("Speedup = iterative total time / direct total time")
-    ax.set_title(f"40 × 40 × 40 | {A.getSize()[0]:,} FE DOFs | Nc={nc}")
+    ax.set_title(f"60 × 60 × 60 | {A.getSize()[0]:,} FE DOFs | Nc={nc}")
     ax.grid(alpha=0.3)
     ax.legend()
     note = "Totals = setup + RHS count × mean of 3 solves; speedup > 1 favors Cholesky."
@@ -547,16 +616,16 @@ def test3():
     fig.text(0.5, 0.02, note, ha="center", fontsize=9)
     fig.tight_layout(rect=(0, 0.10, 1, 1))
     plt.show()
-    # Path("results").mkdir(exist_ok=True)
-    # fig.savefig("results/solver_speedup.png", dpi=200)
-    # plt.close(fig)
+    Path("results/max_prob").mkdir(exist_ok=True)
+    fig.savefig("results/max_prob/solver_speedup.png", dpi=200)
+    plt.close(fig)
 
 
 def test4():
     if MPI.COMM_WORLD.Get_size() != 1:
         raise ValueError("This benchmark requires one MPI process.")
 
-    N = [10, 20, 30, 40]
+    N = [20, 30, 50, 60]
     cases = [("CG", False), ("CG + BoomerAMG", True)]
     dofs, means, converged = [], [[], []], [[], []]
 
@@ -659,10 +728,10 @@ def test4():
 
     fig.tight_layout(rect=(0, 0.10, 1, 1))
     plt.show()
-    # Path("results").mkdir(exist_ok=True)
-    # fig.savefig("results/cg_iterations.png", dpi=200)
-    # plt.close(fig)
+    Path("results/max_prob").mkdir(exist_ok=True)
+    fig.savefig("results/max_prob/cg_iterations.png", dpi=200)
+    plt.close(fig)
 
 
 if __name__ == "__main__":
-    test1()
+    test4()

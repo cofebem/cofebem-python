@@ -105,10 +105,14 @@ def _block_add(bl_a: Block, bl_b: Block, tol: float) -> Block:
         W, S, Zt = np.linalg.svd(R_U @ R_V.T, full_matrices=False)
         r = max(1, int(np.sum(S > tol * S[0]))) if S[0] > 0 else 1
         sqrt_S = np.sqrt(S[:r])
-        return Block(row, col, "lr",
-                     U=Q_U @ (W[:, :r] * sqrt_S),
-                     V=Q_V @ (Zt[:r, :].T * sqrt_S),
-                     rank=r)
+        return Block(
+            row,
+            col,
+            "lr",
+            U=Q_U @ (W[:, :r] * sqrt_S),
+            V=Q_V @ (Zt[:r, :].T * sqrt_S),
+            rank=r,
+        )
     elif bl_a.kind == "dense" and bl_b.kind == "dense":
         return Block(row, col, "dense", dense=bl_a.dense + bl_b.dense)
     else:

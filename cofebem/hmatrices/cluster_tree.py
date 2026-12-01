@@ -137,6 +137,7 @@ class ClusterTree:
 
     def _max_level(self):
         """Return the maximum depth (level) of any leaf in the tree."""
+
         def depth(cl: Cluster):
             return cl.level if cl.is_leaf else max(depth(cl.left), depth(cl.right))
 

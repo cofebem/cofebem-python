@@ -8,6 +8,7 @@ from dolfinx.fem import (
     dirichletbc,
     locate_dofs_topological,
 )
+
 from dolfinx.fem.petsc import LinearProblem
 from ufl import (
     Identity,
@@ -34,9 +35,8 @@ from cofebem.bodies.plane_indenter import Plane
 from cofebem.fenics.contact_normal import Contact_normal
 from cofebem.fenics.contact import Contact
 
-# ------------------helpers----------------
 
-
+# ------------------helpers-----------------------
 def normalize(v):
     return v / np.linalg.norm(v)
 
@@ -197,6 +197,7 @@ Gamma_c_dofs = locate_dofs_topological(V, fdim, Gamma_c)
 
 tc = Function(V)
 tc.name = "$p_{c}$"
+
 # ---------------------- Setup Neumann and contact contributions to L ----------------
 facet_indices = np.hstack([Gamma_t, Gamma_c]).astype(np.int32)
 facet_values = np.hstack(
@@ -222,13 +223,15 @@ L += inner(t0, v) * ds(Gamma_t_id) + inner(tc, v) * ds(Gamma_c_id)
 
 # ---------------- Setup problem ----------------
 problem = LinearProblem(
-    a, L, bcs=bcs, petsc_options_prefix="le", petsc_options={"ksp_type": "preonly", "pc_type": "lu"}
+    a,
+    L,
+    bcs=bcs,
+    petsc_options_prefix="le",
+    petsc_options={"ksp_type": "preonly", "pc_type": "lu"},
 )
 
 problem.u.name = "u"
 
-################################################################################
-################################################################################
 # eps = 1e-7
 
 # Vn = functionspace(mesh, ("CG", 1, (tdim,)))
@@ -310,6 +313,7 @@ problem.u.name = "u"
 #     header="x,y,z",
 #     comments="",
 # )
+
 # np.savetxt(
 #     "./results/tyre/Gamma_c_vertices.csv",
 #     pts_c,
@@ -342,9 +346,10 @@ u_plane = Function(V_plane)
 u_plane.name = "indenter"
 
 z0 = np.array([0.0, 0.0, 1.0])  #
-with VTKFile(mesh.comm, "./results/tyre/tyre_contact.pvd", "w") as vtk1, VTKFile(
-    plane_mesh.comm, "./results/tyre/plane.pvd", "w"
-) as vtk2:
+with (
+    VTKFile(mesh.comm, "./results/tyre/tyre_contact.pvd", "w") as vtk1,
+    VTKFile(plane_mesh.comm, "./results/tyre/plane.pvd", "w") as vtk2,
+):
 
     # ---------- step 0 ----------
     indenter.point = np.array([0.0, 0.0, -0.55])

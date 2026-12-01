@@ -164,7 +164,7 @@ def main():
     Lbox = 1.0
     nx, ny, nz = 50, 50, 5
     E, nu = 1.0e9, 0.3
-    radius, delta = 0.5, 0.1
+    radius, delta = 0.5, 0.2
     quadrature_degree = 4
     max_iterations = 80
     max_backtracks = 20
